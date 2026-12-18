@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Gabarit de formulaire",
+  "type": "object",
+  "required": [
+    "id",
+    "version",
+    "nom",
+    "calendrier",
+    "entete",
+    "blocs",
+    "decoupage",
+    "detection"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    },
+    "calendrier": {
+      "type": "object",
+      "required": [
+        "ancrage",
+        "premier_jour_semaine"
+      ],
+      "properties": {
+        "ancrage": {
+          "enum": [
+            "semaine_civile",
+            "premier_du_mois"
+          ]
+        },
+        "premier_jour_semaine": {
+          "enum": [
+            "lundi"
+          ]
+        }
+      }
+    },
+    "blocs": {
+      "type": "object",
+      "required": [
+        "nombre",
+        "lignes_jours",
+        "traits_verticaux",
+        "traits_horizontaux_colonne_matin",
+        "colonnes",
+        "total_semaine",
+        "signatures"
+      ],
+      "properties": {
+        "nombre": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lignes_jours": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "traits_horizontaux_colonne_matin": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "traits_verticaux": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "x",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "type": {
+                "enum": [
+                  "plein",
+                  "pointille"
+                ]
+              }
+            }
+          }
+        },
+        "colonnes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "de",
+              "a",
+              "type",
+              "lecture"
+            ],
+            "properties": {
+              "type": {
+                "enum": [
+                  "date",
+                  "heure",
+                  "duree"
+                ]
+              },
+              "lecture": {
+                "enum": [
+                  "ia",
+                  "aucune"
+                ]
+              }
+            }
+          }
+        },
+        "signatures": {
+          "type": "object",
+          "required": [
+            "de",
+            "a",
+            "zones"
+          ],
+          "properties": {
+            "zones": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "lignes"
+                ],
+                "properties": {
+                  "lignes": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "decoupage": {
+      "type": "object",
+      "required": [
+        "marge_case_horizontale",
+        "marge_case_verticale",
+        "ligne_jour_marge_verticale",
+        "ligne_jour_debord_gauche"
+      ]
+    },
+    "detection": {
+      "type": "object",
+      "required": [
+        "tolerance_position_traits",
+        "tolerance_regularite_lignes",
+        "case_vide_max_encre",
+        "case_vide_min_composante_px",
+        "signature_presente_min_encre",
+        "signature_absente_max_encre"
+      ]
+    }
+  }
+}

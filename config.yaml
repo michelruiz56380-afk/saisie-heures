@@ -1,0 +1,22 @@
+# Configuration du lot 1. Les seuils sont des points de départ, à recalibrer sur le jeu de test.
+
+lecture:
+  modele: claude-opus-5-5        # modèle paramétrable (vérifier tarifs et conditions au moment du déploiement)
+  effort: high                    # low | medium | high | xhigh | max (Opus 5.5 : défaut medium)
+  max_tokens: 16000
+  repli_si_refus: true            # repli serveur « fallbacks: default » si le modèle refuse une requête
+  paralleles: 4                   # appels simultanés à l API (A et B de chaque bloc) ; baisser si limite de débit
+  # NB : « température 0 » (SPEC) n'existe plus sur les modèles actuels : le paramètre est refusé.
+
+controles:
+  amplitude_max_heures: 13        # C6 – à vérifier selon la convention collective du client
+  c7_ecart_minutes: 60            # C7 – écart toléré avec l'horaire le plus fréquent du mois
+  c7_occurrences_min: 3           # C7 – l'horaire habituel doit apparaître au moins 3 fois
+
+referentiel_salaries: data/referentiel/salaries.csv   # C8 – colonnes : entreprise;nom;prenom (facultatif)
+
+score:
+  poids: {qualite_image: 15, lisibilite: 25, respect_cases: 10, completude: 20, verifiabilite: 30}
+  seuil_vert: 80
+  seuil_orange: 50
+  nettete_reference: 300          # variance du laplacien jugée « nette » (à recalibrer)

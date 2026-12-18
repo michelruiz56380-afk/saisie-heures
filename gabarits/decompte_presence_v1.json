@@ -1,0 +1,91 @@
+{
+  "id": "decompte_presence",
+  "version": "1.0.0",
+  "nom": "Décompte de la durée de présence",
+  "_statut": "Structure relevée et proportions mesurées sur tests/fixtures/fiche_2026-07.pdf (2 pages).",
+
+  "calendrier": {
+    "ancrage": "semaine_civile",
+    "_ancrage": "Bloc 1 = semaine contenant le 1er du mois, ligne 1 = lundi. Vérifié : 1er juillet 2026 (mercredi) écrit en bloc 1, ligne 3. Lignes hors du mois = inactives.",
+    "premier_jour_semaine": "lundi"
+  },
+
+  "entete": {
+    "_note": "Tableau de 2 lignes au-dessus du bloc 1 (titre, puis Société / Salarié). Le mois est manuscrit hors cadre, au-dessus.",
+    "nb_traits_horizontaux": 3,
+    "zones": {
+      "entreprise": { "type": "texte", "x_de": "bord_gauche", "x_a": "aprem_g",     "ligne": 2, "lecture": "argument_cli" },
+      "salarie":    { "type": "texte", "x_de": "total_g",     "x_a": "signature_d", "ligne": 2, "lecture": "argument_cli" },
+      "mois":       { "type": "texte", "x_de": "bord_gauche", "x_a": "signature_d", "au_dessus_hauteur_lignes": 3, "lecture": "argument_cli" }
+    }
+  },
+
+  "blocs": {
+    "nombre": 6,
+    "disposition": "verticale",
+    "_note": "Chaque bloc est un tableau indépendant, détecté séparément (le scan présente un léger cisaillement).",
+    "lignes_jours": 7,
+    "jours_imprimes": ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"],
+
+    "traits_verticaux": [
+      { "id": "date_g",       "x": 0.0,    "type": "plein" },
+      { "id": "matin_g",      "x": 0.0697, "type": "plein" },
+      { "id": "matin_milieu", "x": 0.1980, "type": "pointille" },
+      { "id": "aprem_g",      "x": 0.3266, "type": "plein" },
+      { "id": "aprem_milieu", "x": 0.4550, "type": "pointille" },
+      { "id": "total_g",      "x": 0.5837, "type": "plein" },
+      { "id": "total_d",      "x": 0.7222, "type": "plein" },
+      { "id": "signature_d",  "x": 1.0,    "type": "plein" }
+    ],
+    "_traits_verticaux": "x relatif : 0 = bord gauche de la colonne Date, 1 = bord droit du panneau signatures. La colonne Jour (à gauche de Date) n'a pas de trait mesurable : elle est souvent coupée.",
+
+    "traits_horizontaux_colonne_matin": 10,
+    "_traits_horizontaux": "Mesurés dans la colonne Matin : haut du titre de groupe, haut des sous-titres, puis 8 traits délimitant les 7 lignes de jours.",
+
+    "colonnes": [
+      { "id": "date",        "titre": "Date",             "de": "date_g",       "a": "matin_g",      "type": "date",  "lecture": "ia" },
+      { "id": "matin_debut", "titre": "Matin H. début",   "de": "matin_g",      "a": "matin_milieu", "type": "heure", "lecture": "ia" },
+      { "id": "matin_fin",   "titre": "Matin H. fin",     "de": "matin_milieu", "a": "aprem_g",      "type": "heure", "lecture": "ia" },
+      { "id": "aprem_debut", "titre": "Après-midi H. début", "de": "aprem_g",   "a": "aprem_milieu", "type": "heure", "lecture": "ia" },
+      { "id": "aprem_fin",   "titre": "Après-midi H. fin",   "de": "aprem_milieu", "a": "total_g",   "type": "heure", "lecture": "ia" },
+      { "id": "total_jour",  "titre": "Total journalier", "de": "total_g",      "a": "total_d",      "type": "duree", "lecture": "ia" }
+    ],
+
+    "total_semaine": {
+      "_note": "Ligne sous le bloc : libellé imprimé sous les colonnes Après-midi, valeur dans la colonne Total journalier.",
+      "de": "total_g", "a": "total_d", "type": "duree", "lecture": "ia"
+    },
+
+    "signatures": {
+      "_note": "Panneau à droite de chaque bloc (signatures hebdomadaires). Lignes = lignes de jours du bloc (1 à 7).",
+      "de": "total_d", "a": "signature_d",
+      "zones": [
+        { "id": "signature_salarie",   "titre": "Signature salarié",                 "lignes": [1, 2] },
+        { "id": "signature_employeur", "titre": "Signature représentant entreprise", "lignes": [4, 7] }
+      ],
+      "lecture": "mesure_encre"
+    }
+  },
+
+  "decoupage": {
+    "marge_case_horizontale": 0.15,
+    "marge_case_verticale": 0.50,
+    "_marges": "Marge verticale à 50 % : des valeurs sont écrites à cheval sur deux lignes (totaux de la page 2).",
+    "ligne_jour_marge_verticale": 0.30,
+    "ligne_jour_debord_gauche": 0.08
+  },
+
+  "detection": {
+    "resolution_source": "native",
+    "_resolution": "Page PDF faite d'une seule image : on extrait l'image native (ici 200 dpi) au lieu de la rééchantillonner.",
+    "tolerance_position_traits": 0.02,
+    "tolerance_regularite_lignes": 0.20,
+    "case_vide_max_encre": 0.0,
+    "case_vide_min_composante_px": 12,
+    "_case_vide": "Vide = AUCUNE tache d'encre d'au moins 12 px une fois les traits retirés. Mesuré sur la fiche de juillet : écriture réelle >= 0,8 % de la case, débordements voisins 0,4 à 3 %. Au moindre doute la case part en lecture.",
+    "signature_presente_min_encre": 0.01,
+    "signature_absente_max_encre": 0.003,
+    "_signature": "Mesuré : signatures 5,4 à 9,2 % ; zones vides 0 à 0,28 %. Entre les deux seuils : « incertaine ».",
+    "echec": "Bloc ou fiche en rouge « grille non reconnue, saisie manuelle », aucune lecture."
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fiche traitée (sortie du lot 1)",
+  "type": "object",
+  "required": ["document", "empreinte_sha256", "page", "mois", "gabarit", "lecteur", "statut_traitement", "champs"],
+  "properties": {
+    "statut_traitement": {"enum": ["lu", "grille_non_reconnue", "lectures_en_attente"]},
+    "score": {"type": ["integer", "null"], "minimum": 0, "maximum": 100},
+    "couleur": {"enum": ["vert", "orange", "rouge"]},
+    "champs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "statut", "motifs", "valeur", "lecture_a", "lecture_b", "position", "capture", "source"],
+        "properties": {
+          "statut": {"enum": ["vert", "orange", "rouge"]},
+          "source": {"enum": ["ia", "vide_sans_ia"]},
+          "motifs": {
+            "type": "array",
+            "items": {"type": "object", "required": ["code", "texte"],
+                      "properties": {"code": {"enum": ["L0", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"]}}}
+          },
+          "position": {"type": "object", "required": ["x", "y", "largeur", "hauteur"]}
+        }
+      }
+    }
+  },
+  "allOf": [
+    {"if": {"properties": {"statut_traitement": {"const": "lu"}}},
+     "then": {"required": ["score", "couleur", "nb_a_verifier", "totaux", "controles", "entete"]}}
+  ]
+}

@@ -1,0 +1,5 @@
+@import "tailwindcss";
+
+.transition-total { transition: background-color 600ms ease, color 600ms ease, border-color 600ms ease; }
+kbd { font-family: ui-monospace, monospace; font-size: 0.75rem; border: 1px solid #cbd5e1; border-bottom-width: 2px;
+      border-radius: 4px; padding: 0 4px; background: white; color: #334155; }
