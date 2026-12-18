@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -63,11 +64,40 @@ def main(argv: list[str] | None = None) -> int:
                    help="api : lecture par l'API Claude (ANTHROPIC_API_KEY) ; fichiers : réponses déjà enregistrées")
     s.add_argument("--donnees", type=Path, default=RACINE / "data", help="dossier des imports et des sorties")
     s.add_argument("--config", type=Path, default=None)
+    s.add_argument("--authentification", action="store_true",
+                   default=os.environ.get("FICHES_AUTHENTIFICATION") == "1",
+                   help="exige un compte (version en ligne) ; aussi avec FICHES_AUTHENTIFICATION=1")
+    cp = sous.add_parser("compte", help="Comptes des testeurs (version en ligne) : ajouter, liste, desactiver.")
+    cp.add_argument("action", choices=["ajouter", "liste", "desactiver"])
+    cp.add_argument("identifiant", nargs="?")
+    cp.add_argument("--nom", help="nom affiché et signé au journal (ex. « Claire Martin »)")
+    cp.add_argument("--admin", action="store_true")
+    cp.add_argument("--base", type=Path, default=BASE)
     dm = sous.add_parser("demo", help="Exporte une démonstration statique (données pseudonymisées par défaut).")
     dm.add_argument("--base", type=Path, default=BASE)
     dm.add_argument("--sortie", type=Path, required=True)
     dm.add_argument("--sans-pseudonymisation", action="store_true")
     a = p.parse_args(argv)
+
+    if a.commande == "compte":
+        from fiches.api import comptes
+        from fiches.api.base import connecter
+        a.base.parent.mkdir(parents=True, exist_ok=True)
+        cx = connecter(a.base)
+        if a.action == "liste":
+            for k in comptes.lister_comptes(cx):
+                print(f"{k['identifiant']:20} {k['nom']:30} {k['role']:10} {'actif' if k['actif'] else 'désactivé'}")
+            return 0
+        if not a.identifiant:
+            raise SystemExit("identifiant requis")
+        if a.action == "desactiver":
+            comptes.desactiver_compte(cx, a.identifiant)
+            print(f"compte {a.identifiant} désactivé")
+            return 0
+        k, mdp = comptes.creer_compte(cx, a.identifiant, a.nom or a.identifiant, None,
+                                      "admin" if a.admin else "controleur")
+        print(f"compte {k['identifiant']} ({k['nom']}) prêt. Mot de passe (affiché une seule fois) : {mdp}")
+        return 0
 
     if a.commande == "demo":
         from fiches.demo import exporter
@@ -84,14 +114,17 @@ def main(argv: list[str] | None = None) -> int:
     if a.commande == "serveur":
         import uvicorn
         from fiches.api.app import creer_app
-        import os
         from fiches.config import charger_config
         a.base.parent.mkdir(parents=True, exist_ok=True)
         if a.lecteur == "api" and not os.environ.get("ANTHROPIC_API_KEY"):
             print("ATTENTION : ANTHROPIC_API_KEY absente : l'écran de validation fonctionne, mais les imports "
                   "échoueront tant que la clé n'est pas définie.")
         print(f"Écran de validation : http://{a.hote}:{a.port}")
-        uvicorn.run(creer_app(a.base, a.donnees, a.lecteur, config=charger_config(a.config)), host=a.hote, port=a.port)
+        if a.authentification:
+            print("Authentification activée : un compte est exigé (fiches compte ajouter …).")
+        uvicorn.run(creer_app(a.base, a.donnees, a.lecteur, config=charger_config(a.config),
+                              authentification=a.authentification),
+                    host=a.hote, port=a.port, proxy_headers=True, forwarded_allow_ips="*")
         return 0
 
     if a.commande == "evaluer":

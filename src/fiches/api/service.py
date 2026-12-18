@@ -36,16 +36,24 @@ def _j(v):
 
 # ----------------------------------------------------------------- lecture
 
-def lister_fiches(cx: sqlite3.Connection, statut=None, couleur=None, entreprise=None, mois=None) -> list[dict]:
-    sql = ("SELECT f.*, e.nom AS entreprise, d.nom_fichier, p.numero AS page,"
+def lister_fiches(cx: sqlite3.Connection, statut=None, couleur=None, entreprise=None, mois=None,
+                  controleur=None) -> list[dict]:
+    """controleur : id d'un contrôleur, ou « aucun » pour les fiches non affectées."""
+    sql = ("SELECT f.*, e.nom AS entreprise, d.nom_fichier, p.numero AS page, k.nom AS controleur,"
            " (SELECT COUNT(*) FROM champ c WHERE c.fiche_id = f.id) AS nb_champs,"
            " (SELECT COUNT(*) FROM champ c WHERE c.fiche_id = f.id AND c.statut_auto != 'vert') AS nb_a_verifier,"
            " (SELECT COUNT(*) FROM champ c WHERE c.fiche_id = f.id AND c.statut_auto != 'vert'"
            "   AND c.decision IS NULL) AS nb_restants,"
            " (SELECT COUNT(*) FROM champ c WHERE c.fiche_id = f.id AND c.decision = 'refuser') AS nb_refuses"
            " FROM fiche f JOIN page p ON p.id = f.page_id JOIN document d ON d.id = p.document_id"
-           " LEFT JOIN entreprise e ON e.id = f.entreprise_id WHERE 1=1")
+           " LEFT JOIN entreprise e ON e.id = f.entreprise_id LEFT JOIN controleur k ON k.id = f.controleur_id"
+           " WHERE 1=1")
     args = []
+    if controleur == "aucun":
+        sql += " AND f.controleur_id IS NULL"
+    elif controleur:
+        sql += " AND f.controleur_id = ?"
+        args.append(int(controleur))
     for col, val in (("f.statut", statut), ("f.couleur", couleur), ("e.nom", entreprise), ("f.mois", mois)):
         if val:
             sql += f" AND {col} = ?"
@@ -63,19 +71,20 @@ def _resume_fiche(r) -> dict:
             "statut_libelle": STATUTS_FICHE[r["statut"]], "statut_traitement": r["statut_traitement"],
             "motif": r["motif"], "document": r["nom_fichier"], "page": r["page"], "page_id": r["page_id"],
             "nb_champs": r["nb_champs"], "nb_a_verifier": r["nb_a_verifier"], "nb_restants": r["nb_restants"],
-            "nb_refuses": r["nb_refuses"]}
+            "nb_refuses": r["nb_refuses"], "controleur_id": r["controleur_id"], "controleur": r["controleur"]}
 
 
 def _fiche_brute(cx, fiche_id: int):
     r = cx.execute(
-        "SELECT f.*, e.nom AS entreprise, d.nom_fichier, p.numero AS page,"
+        "SELECT f.*, e.nom AS entreprise, d.nom_fichier, p.numero AS page, k.nom AS controleur,"
         " (SELECT COUNT(*) FROM champ c WHERE c.fiche_id = f.id) AS nb_champs,"
         " (SELECT COUNT(*) FROM champ c WHERE c.fiche_id = f.id AND c.statut_auto != 'vert') AS nb_a_verifier,"
         " (SELECT COUNT(*) FROM champ c WHERE c.fiche_id = f.id AND c.statut_auto != 'vert'"
         "   AND c.decision IS NULL) AS nb_restants,"
         " (SELECT COUNT(*) FROM champ c WHERE c.fiche_id = f.id AND c.decision = 'refuser') AS nb_refuses"
         " FROM fiche f JOIN page p ON p.id = f.page_id JOIN document d ON d.id = p.document_id"
-        " LEFT JOIN entreprise e ON e.id = f.entreprise_id WHERE f.id = ?", (fiche_id,)).fetchone()
+        " LEFT JOIN entreprise e ON e.id = f.entreprise_id LEFT JOIN controleur k ON k.id = f.controleur_id"
+        " WHERE f.id = ?", (fiche_id,)).fetchone()
     if r is None:
         raise Refus("fiche introuvable", 404)
     return r
@@ -322,4 +331,94 @@ def modifier_salarie(cx: sqlite3.Connection, fiche_id: int, nom: str, auteur: st
     except Exception:
         cx.execute("ROLLBACK")
         raise
+    return fiche_detail(cx, fiche_id)
+
+
+# ----------------------------------------------------------------- contrôleurs
+
+def lister_controleurs(cx: sqlite3.Connection, tous: bool = False) -> list[dict]:
+    sql = ("SELECT k.id, k.nom, k.actif, (SELECT COUNT(*) FROM fiche f WHERE f.controleur_id = k.id"
+           " AND f.statut IN ('a_traiter', 'en_cours')) AS nb_fiches_ouvertes FROM controleur k")
+    if not tous:
+        sql += " WHERE k.actif = 1"
+    return [{**dict(r), "actif": bool(r["actif"])} for r in cx.execute(sql + " ORDER BY k.nom COLLATE NOCASE")]
+
+
+def creer_controleur(cx: sqlite3.Connection, nom: str, auteur: str) -> dict:
+    """Crée un contrôleur, ou réactive celui qui porte déjà ce nom. Tracé au journal."""
+    nom = " ".join((nom or "").split())[:80]
+    if not nom:
+        raise Refus("nom du contrôleur vide", 422)
+    r = cx.execute("SELECT * FROM controleur WHERE nom = ? COLLATE NOCASE", (nom,)).fetchone()
+    cx.execute("BEGIN IMMEDIATE")
+    try:
+        if r:
+            cid = r["id"]
+            if not r["actif"]:
+                cx.execute("UPDATE controleur SET actif = 1 WHERE id = ?", (cid,))
+                journaliser(cx, auteur, "controleur_reactivation", f"controleur:{cid}", None, r["nom"])
+        else:
+            cid = cx.execute("INSERT INTO controleur (nom, cree_le) VALUES (?, ?)", (nom, maintenant())).lastrowid
+            journaliser(cx, auteur, "controleur_creation", f"controleur:{cid}", None, nom)
+        cx.execute("COMMIT")
+    except Exception:
+        cx.execute("ROLLBACK")
+        raise
+    return next(k for k in lister_controleurs(cx, tous=True) if k["id"] == cid)
+
+
+def desactiver_controleur(cx: sqlite3.Connection, controleur_id: int, auteur: str) -> dict:
+    """Retire un contrôleur des listes de choix. Ses fiches restent affectées (rien n'est effacé)."""
+    r = cx.execute("SELECT * FROM controleur WHERE id = ?", (controleur_id,)).fetchone()
+    if r is None:
+        raise Refus("contrôleur introuvable", 404)
+    if r["actif"]:
+        cx.execute("BEGIN IMMEDIATE")
+        try:
+            cx.execute("UPDATE controleur SET actif = 0 WHERE id = ?", (controleur_id,))
+            journaliser(cx, auteur, "controleur_desactivation", f"controleur:{controleur_id}", r["nom"], None)
+            cx.execute("COMMIT")
+        except Exception:
+            cx.execute("ROLLBACK")
+            raise
+    return next(k for k in lister_controleurs(cx, tous=True) if k["id"] == controleur_id)
+
+
+def _controleur_actif(cx, controleur_id: int | None):
+    if controleur_id is None:
+        return None
+    r = cx.execute("SELECT * FROM controleur WHERE id = ?", (controleur_id,)).fetchone()
+    if r is None:
+        raise Refus("contrôleur introuvable", 404)
+    if not r["actif"]:
+        raise Refus(f"le contrôleur « {r['nom']} » est désactivé", 422)
+    return r
+
+
+def affecter_fiches(cx: sqlite3.Connection, fiche_ids: list[int], controleur_id: int | None, auteur: str,
+                    transaction: bool = True) -> None:
+    """Affecte (ou désaffecte, controleur_id = None) des fiches à un contrôleur. Une ligne de journal par
+    fiche (« affectation », avant -> après). Une fiche exportée est figée."""
+    k = _controleur_actif(cx, controleur_id)
+    if transaction:
+        cx.execute("BEGIN IMMEDIATE")
+    try:
+        for fid in fiche_ids:
+            f = _fiche_brute(cx, fid)
+            if f["statut"] == "exportee":
+                raise Refus("fiche exportée : le contrôleur ne peut plus être changé")
+            if f["controleur_id"] == controleur_id:
+                continue
+            cx.execute("UPDATE fiche SET controleur_id = ? WHERE id = ?", (controleur_id, fid))
+            journaliser(cx, auteur, "affectation", f"fiche:{fid}", f["controleur"], k["nom"] if k else None)
+        if transaction:
+            cx.execute("COMMIT")
+    except Exception:
+        if transaction:
+            cx.execute("ROLLBACK")
+        raise
+
+
+def affecter_controleur(cx: sqlite3.Connection, fiche_id: int, controleur_id: int | None, auteur: str) -> dict:
+    affecter_fiches(cx, [fiche_id], controleur_id, auteur)
     return fiche_detail(cx, fiche_id)

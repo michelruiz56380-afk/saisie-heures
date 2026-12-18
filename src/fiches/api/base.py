@@ -11,6 +11,8 @@ from pathlib import Path
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS controleur (
+  id INTEGER PRIMARY KEY, nom TEXT NOT NULL UNIQUE, actif INTEGER NOT NULL DEFAULT 1, cree_le TEXT);
 CREATE TABLE IF NOT EXISTS entreprise (
   id INTEGER PRIMARY KEY, nom TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS salarie (
@@ -32,7 +34,8 @@ CREATE TABLE IF NOT EXISTS fiche (
   salarie_id INTEGER REFERENCES salarie(id), salarie_nom TEXT, mois TEXT NOT NULL,
   score INTEGER, couleur TEXT NOT NULL, statut TEXT NOT NULL DEFAULT 'a_traiter',
   statut_traitement TEXT NOT NULL, motif TEXT, score_detail TEXT, entete TEXT, avertissements TEXT,
-  compte_statuts TEXT, totaux_lecture TEXT, valide_par TEXT, valide_le TEXT);
+  compte_statuts TEXT, totaux_lecture TEXT, valide_par TEXT, valide_le TEXT,
+  controleur_id INTEGER REFERENCES controleur(id));
 CREATE TABLE IF NOT EXISTS ligne_jour (
   id INTEGER PRIMARY KEY, fiche_id INTEGER NOT NULL REFERENCES fiche(id), date TEXT, libelle_date TEXT,
   bloc_semaine INTEGER NOT NULL, ligne INTEGER NOT NULL, chemin_capture_ligne TEXT,
@@ -63,7 +66,7 @@ CREATE TABLE IF NOT EXISTS traitement (
   id INTEGER PRIMARY KEY, nom_fichier TEXT NOT NULL, empreinte_sha256 TEXT NOT NULL, chemin TEXT NOT NULL,
   entreprise TEXT, mois TEXT NOT NULL, salaries TEXT, statut TEXT NOT NULL, etape TEXT, progression REAL NOT NULL DEFAULT 0,
   message TEXT, document_id INTEGER REFERENCES document(id), fiches TEXT, cree_par TEXT, cree_le TEXT NOT NULL,
-  termine_le TEXT);
+  termine_le TEXT, controleur_id INTEGER REFERENCES controleur(id));
 CREATE TRIGGER IF NOT EXISTS journal_sans_modification BEFORE UPDATE ON journal
   BEGIN SELECT RAISE(ABORT, 'le journal ne peut pas être modifié'); END;
 CREATE TRIGGER IF NOT EXISTS journal_sans_suppression BEFORE DELETE ON journal
@@ -79,7 +82,21 @@ def connecter(chemin: Path | str) -> sqlite3.Connection:
     cx = sqlite3.connect(str(chemin), check_same_thread=False, isolation_level=None)
     cx.row_factory = sqlite3.Row
     cx.executescript(SCHEMA)
+    _migrer(cx)
     return cx
+
+
+# Colonnes ajoutées après la v0.3.0 : une base existante est complétée sans perte.
+COLONNES_AJOUTEES = {"fiche": {"controleur_id": "INTEGER REFERENCES controleur(id)"},
+                     "traitement": {"controleur_id": "INTEGER REFERENCES controleur(id)"}}
+
+
+def _migrer(cx: sqlite3.Connection) -> None:
+    for table, cols in COLONNES_AJOUTEES.items():
+        existantes = {r["name"] for r in cx.execute(f"PRAGMA table_info({table})")}
+        for col, defn in cols.items():
+            if col not in existantes:
+                cx.execute(f"ALTER TABLE {table} ADD COLUMN {col} {defn}")
 
 
 def journaliser(cx: sqlite3.Connection, utilisateur: str, action: str, objet: str,

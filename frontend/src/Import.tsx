@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { serveurSeul } from "./api";
-import type { ConfigServeur, Traitement } from "./types";
+import { api, serveurSeul } from "./api";
+import type { ConfigServeur, Controleur, Traitement } from "./types";
 
 function moisPrecedent() {
   const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1);
@@ -19,6 +19,13 @@ export default function Import() {
   const [survol, setSurvol] = useState(false);
   const [envoi, setEnvoi] = useState(false);
   const entree = useRef<HTMLInputElement>(null);
+  const [controleurs, setControleurs] = useState<Controleur[]>([]);
+  const [controleur, setControleur] = useState(localStorage.getItem("import-controleur") ?? "");
+  const [nouveau, setNouveau] = useState("");
+  useEffect(() => { api.controleurs().then((l) => {
+    setControleurs(l);
+    setControleur((c) => (c && c !== "nouveau" && !l.some((k) => String(k.id) === c) ? "" : c));
+  }).catch(() => {}); }, []);
 
   const rafraichir = () => serveurSeul.documents().then(setSuivis).catch((e) => setErreur(e.message));
   useEffect(() => { rafraichir(); serveurSeul.config().then(setConfig).catch(() => {}); }, []);
@@ -40,7 +47,14 @@ export default function Import() {
     localStorage.setItem("entreprise", entreprise);
     setEnvoi(true);
     try {
-      const r = await serveurSeul.importer(fichiers, mois, entreprise, noms);
+      let kid: number | null = controleur && controleur !== "nouveau" ? Number(controleur) : null;
+      if (controleur === "nouveau") {
+        if (!nouveau.trim()) { setErreur("Saisissez le nom du nouveau contrôleur."); return; }
+        const k = await api.creerControleur(nouveau);
+        kid = k.id; setControleurs((l) => [...l.filter((x) => x.id !== k.id), k]); setControleur(String(k.id)); setNouveau("");
+      }
+      localStorage.setItem("import-controleur", kid == null ? "" : String(kid));
+      const r = await serveurSeul.importer(fichiers, mois, entreprise, noms, kid);
       setRefus(r.filter((t) => t.statut === "refuse"));
       setFichiers([]);
       await rafraichir();
@@ -58,6 +72,16 @@ export default function Import() {
         <p className="bg-amber-100 text-amber-900 rounded px-3 py-2 text-sm">Mode « rejeu » : le serveur réutilise des lectures déjà
           enregistrées, sans appeler l'IA. Un document jamais lu finira en erreur.</p>)}
       <section className="grid md:grid-cols-3 gap-4 bg-white rounded shadow-sm p-4">
+        <label className="flex flex-col text-sm gap-1 md:col-span-3">Contrôleur chargé de valider ces fiches
+          <div className="flex gap-2">
+            <select data-testid="import-controleur" className="border rounded px-2 py-1.5" value={controleur} onChange={(e) => setControleur(e.target.value)}>
+              <option value="">— aucun (à affecter plus tard) —</option>
+              {controleurs.map((k) => <option key={k.id} value={k.id}>{k.nom}</option>)}
+              <option value="nouveau">+ nouveau contrôleur…</option>
+            </select>
+            {controleur === "nouveau" && <input data-testid="import-nouveau-controleur" className="border rounded px-2 py-1.5" placeholder="Nom du contrôleur"
+                                                value={nouveau} onChange={(e) => setNouveau(e.target.value)} />}
+          </div></label>
         <label className="flex flex-col text-sm gap-1">Entreprise
           <input data-testid="import-entreprise" className="border rounded px-2 py-1.5" value={entreprise} onChange={(e) => setEntreprise(e.target.value)} placeholder="ex. SARL Dupont" /></label>
         <label className="flex flex-col text-sm gap-1">Mois des fiches
@@ -94,7 +118,7 @@ export default function Import() {
             <li key={t.id} data-testid={`traitement-${t.id}`} data-statut={t.statut} className="bg-white rounded shadow-sm p-3 text-sm">
               <div className="flex gap-3 items-center">
                 <b className="flex-1">{t.fichier}</b>
-                <span className="text-slate-500">{t.entreprise ?? ""} · {t.mois}</span>
+                <span className="text-slate-500">{t.entreprise ?? ""} · {t.mois}{t.controleur ? ` · contrôleur : ${t.controleur}` : ""}</span>
                 <span className={t.statut === "erreur" ? "text-red-700" : t.statut === "termine" ? "text-emerald-700" : "text-sky-700"}>
                   {{ en_attente: "en attente", en_cours: "en cours", termine: "terminé", erreur: "erreur", refuse: "refusé" }[t.statut]}</span>
               </div>

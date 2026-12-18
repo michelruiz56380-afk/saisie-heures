@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, DEMO, serveurSeul } from "./api";
 import { Pastille } from "./Pastille";
-import type { FicheResume } from "./types";
+import type { Controleur, FicheResume } from "./types";
 
 const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
   "novembre", "décembre"];
@@ -14,11 +14,34 @@ export default function ListeFiches() {
   const [couleur, setCouleur] = useState("");
   const [sel, setSel] = useState(0);
   const [moisExport, setMoisExport] = useState("");
+  const [controleurs, setControleurs] = useState<Controleur[]>([]);
+  const [filtreCtrl, setFiltreCtrl] = useState(localStorage.getItem("filtre-controleur") ?? "");
+  const [gestion, setGestion] = useState(false);
+  const [nouveau, setNouveau] = useState("");
 
-  useEffect(() => { api.fiches().then(setFiches).catch((e) => setErreur(String(e.message ?? e))); }, []);
+  const recharger = () => {
+    api.fiches().then(setFiches).catch((e) => setErreur(String(e.message ?? e)));
+    api.controleurs().then(setControleurs).catch(() => {});
+  };
+  useEffect(recharger, []);
   const visibles = useMemo(
-    () => (fiches ?? []).filter((f) => (!statut || f.statut === statut) && (!couleur || f.couleur === couleur)),
-    [fiches, statut, couleur]);
+    () => (fiches ?? []).filter((f) => (!statut || f.statut === statut) && (!couleur || f.couleur === couleur)
+      && (!filtreCtrl || (filtreCtrl === "aucun" ? f.controleur_id == null : String(f.controleur_id) === filtreCtrl))),
+    [fiches, statut, couleur, filtreCtrl]);
+  const choisirFiltre = (v: string) => { setFiltreCtrl(v); localStorage.setItem("filtre-controleur", v); setSel(0); };
+  const affecter = async (f: FicheResume, v: string) => {
+    setErreur(null);
+    try { await api.affecter(f.id, v ? Number(v) : null); recharger(); }
+    catch (e) { setErreur((e as Error).message); }
+  };
+  const ajouter = async () => {
+    if (!nouveau.trim()) return;
+    try { await api.creerControleur(nouveau); setNouveau(""); recharger(); } catch (e) { setErreur((e as Error).message); }
+  };
+  const retirer = async (k: Controleur) => {
+    try { await api.desactiverControleur(k.id); if (filtreCtrl === String(k.id)) choisirFiltre(""); recharger(); }
+    catch (e) { setErreur((e as Error).message); }
+  };
 
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
@@ -46,7 +69,29 @@ export default function ListeFiches() {
           <option value="">Toutes les couleurs</option>
           <option value="orange">Orange</option><option value="rouge">Rouge</option><option value="vert">Vert</option>
         </select>
+        <select aria-label="Filtrer par contrôleur" data-testid="filtre-controleur" className="border rounded px-2 py-1 text-sm"
+                value={filtreCtrl} onChange={(e) => choisirFiltre(e.target.value)}>
+          <option value="">Tous les contrôleurs</option><option value="aucun">Non affectées</option>
+          {controleurs.map((k) => <option key={k.id} value={k.id}>{k.nom}</option>)}
+        </select>
+        <button data-testid="gerer-controleurs" className="text-sm text-sky-700 underline" onClick={() => setGestion((g) => !g)}>
+          Contrôleurs</button>
       </div>
+      {gestion && (
+        <section className="mb-4 bg-white rounded shadow-sm p-3 text-sm flex flex-col gap-2" data-testid="panneau-controleurs">
+          <b>Contrôleurs</b>
+          {controleurs.length === 0 && <span className="text-slate-500">Aucun contrôleur pour l'instant.</span>}
+          <ul className="flex flex-wrap gap-2">{controleurs.map((k) => (
+            <li key={k.id} className="border rounded px-2 py-1 flex items-center gap-2">
+              {k.nom} <span className="text-slate-500">{k.nb_fiches_ouvertes} fiche(s) ouverte(s)</span>
+              <button className="text-red-600 text-xs" title="Retirer de la liste (ses fiches restent affectées)" onClick={() => retirer(k)}>retirer</button>
+            </li>))}</ul>
+          <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); ajouter(); }}>
+            <input data-testid="nouveau-controleur" className="border rounded px-2 py-1" placeholder="Nom du contrôleur"
+                   value={nouveau} onChange={(e) => setNouveau(e.target.value)} />
+            <button className="rounded bg-sky-700 text-white px-3 py-1">Ajouter</button>
+          </form>
+        </section>)}
       {erreur && <p className="text-red-700">Erreur : {erreur}</p>}
       {fiches && visibles.length === 0 && (
         <p className="text-slate-500">Aucune fiche. {DEMO ? "" : <a className="text-sky-700 underline" href="#import">Importez un PDF</a>}</p>)}
@@ -56,7 +101,7 @@ export default function ListeFiches() {
             <tr>
               <th className="p-2">Entreprise</th><th className="p-2">Salarié</th><th className="p-2">Mois</th>
               <th className="p-2">Score</th><th className="p-2">Cases à vérifier</th><th className="p-2">Statut</th>
-              <th className="p-2">Document</th>
+              <th className="p-2">Contrôleur</th><th className="p-2">Document</th>
             </tr>
           </thead>
           <tbody>
@@ -75,6 +120,16 @@ export default function ListeFiches() {
                   )}
                 </td>
                 <td className="p-2">{f.statut_libelle}</td>
+                <td className="p-2" onClick={(e) => e.stopPropagation()}>
+                  <select aria-label={`Contrôleur de la fiche ${f.id}`} data-testid={`controleur-${f.id}`}
+                          disabled={f.statut === "exportee"} className="border rounded px-1 py-0.5 text-sm max-w-40"
+                          value={f.controleur_id ?? ""} onChange={(e) => affecter(f, e.target.value)}>
+                    <option value="">— non affectée —</option>
+                    {controleurs.map((k) => <option key={k.id} value={k.id}>{k.nom}</option>)}
+                    {f.controleur_id != null && !controleurs.some((k) => k.id === f.controleur_id) &&
+                      <option value={f.controleur_id}>{f.controleur} (retiré)</option>}
+                  </select>
+                </td>
                 <td className="p-2 text-slate-500">{f.document} · p. {f.page}</td>
               </tr>
             ))}

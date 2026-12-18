@@ -1,0 +1,8 @@
+.git
+.venv
+data
+frontend/node_modules
+frontend/dist
+frontend/dist-demo
+tests
+**/__pycache__

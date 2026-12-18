@@ -13,7 +13,7 @@ import cv2
 import json
 import os
 
-from fastapi import APIRouter, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -44,6 +44,14 @@ def fabrique_lecteur_defaut(mode: str, config: dict):
     return fabriquer
 
 
+class NouveauControleur(BaseModel):
+    nom: str
+
+
+class Affectation(BaseModel):
+    controleur_id: int | None = None
+
+
 class Decision(BaseModel):
     decision: str
     valeur: str | None = None
@@ -51,7 +59,9 @@ class Decision(BaseModel):
 
 
 def creer_app(chemin_base: Path | str, dossier_donnees: Path | None = None, lecteur: str = "api",
-              fabrique_lecteur=None, config: dict | None = None) -> FastAPI:
+              fabrique_lecteur=None, config: dict | None = None, authentification: bool = False) -> FastAPI:
+    """authentification=True (version en ligne) : chaque requête exige un compte (HTTP Basic) et l'auteur
+    des décisions est le nom de ce compte ; l'en-tête X-Utilisateur est alors ignoré."""
     from fiches.config import charger_config
     from fiches.gabarit import Gabarit
     cx = connecter(chemin_base)
@@ -60,8 +70,23 @@ def creer_app(chemin_base: Path | str, dossier_donnees: Path | None = None, lect
     traitements = FileTraitements(
         cx, verrou, dossier_donnees or RACINE / "data", fabrique_lecteur or fabrique_lecteur_defaut(lecteur, config),
         config, Gabarit.charger(RACINE / "gabarits" / "decompte_presence_v1.json"))
-    app = FastAPI(title="Validation des fiches d'heures", version="0.2.0")
+    app = FastAPI(title="Validation des fiches d'heures", version="0.4.0")
     api = APIRouter(prefix="/api")
+    from contextvars import ContextVar
+    compte_courant: ContextVar[dict | None] = ContextVar("compte_courant", default=None)
+
+    if authentification:
+        from fiches.api.comptes import Authentificateur
+        authentif = Authentificateur(cx, verrou)
+
+        @app.middleware("http")
+        async def exiger_compte(request: Request, call_next):
+            compte = authentif.verifier(request.headers.get("authorization"))
+            if compte is None:
+                return Response("Identifiant ou mot de passe requis.", status_code=401,
+                                headers={"WWW-Authenticate": 'Basic realm="Fiches d\'heures", charset="UTF-8"'})
+            compte_courant.set(compte)   # copié dans la tâche et le fil qui traitent la requête
+            return await call_next(request)
 
     def appel(fn, *args, **kw):
         with verrou:
@@ -71,14 +96,21 @@ def creer_app(chemin_base: Path | str, dossier_donnees: Path | None = None, lect
                 raise HTTPException(e.code, str(e)) from None
 
     def auteur(x_utilisateur: str | None) -> str:
+        compte = compte_courant.get()
+        if compte:
+            return compte["nom"]
         # Encodé en pourcentage par l'interface (un en-tête HTTP n'accepte que l'ASCII : « Hélène »).
         nom = unquote(x_utilisateur or "").strip()
         return nom[:80] if nom else "operateur"
 
+    @api.get("/moi")
+    def moi():
+        return {"authentification": authentification, **(compte_courant.get() or {})}
+
     @api.get("/fiches")
     def lister(statut: str | None = None, couleur: str | None = None, entreprise: str | None = None,
-               mois: str | None = None):
-        return appel(service.lister_fiches, statut, couleur, entreprise, mois)
+               mois: str | None = None, controleur: str | None = None):
+        return appel(service.lister_fiches, statut, couleur, entreprise, mois, controleur)
 
     @api.get("/fiches/{fiche_id}")
     def fiche(fiche_id: int):
@@ -109,6 +141,23 @@ def creer_app(chemin_base: Path | str, dossier_donnees: Path | None = None, lect
     def salarie(fiche_id: int, corps: Salarie, x_utilisateur: str | None = Header(None)):
         return appel(service.modifier_salarie, fiche_id, corps.salarie, auteur(x_utilisateur))
 
+    @api.put("/fiches/{fiche_id}/controleur")
+    def affecter(fiche_id: int, corps: Affectation, x_utilisateur: str | None = Header(None)):
+        return appel(service.affecter_controleur, fiche_id, corps.controleur_id, auteur(x_utilisateur))
+
+    # ------------------------------------------------------------- contrôleurs
+    @api.get("/controleurs")
+    def controleurs(tous: bool = False):
+        return appel(service.lister_controleurs, tous)
+
+    @api.post("/controleurs")
+    def creer_controleur(corps: NouveauControleur, x_utilisateur: str | None = Header(None)):
+        return appel(service.creer_controleur, corps.nom, auteur(x_utilisateur))
+
+    @api.delete("/controleurs/{controleur_id}")
+    def desactiver_controleur(controleur_id: int, x_utilisateur: str | None = Header(None)):
+        return appel(service.desactiver_controleur, controleur_id, auteur(x_utilisateur))
+
     # ------------------------------------------------------------- import
     @api.get("/config")
     def configuration():
@@ -118,7 +167,7 @@ def creer_app(chemin_base: Path | str, dossier_donnees: Path | None = None, lect
     @api.post("/documents")
     async def importer(fichiers: list[UploadFile] = File(...), mois: str = Form(...),
                        entreprise: str | None = Form(None), salaries: str | None = Form(None),
-                       x_utilisateur: str | None = Header(None)):
+                       controleur_id: int | None = Form(None), x_utilisateur: str | None = Header(None)):
         """Un ou plusieurs fichiers ; salaries = JSON {"1": "Nom Prénom", ...} (nom par page, facultatif)."""
         try:
             noms = {int(k): " ".join(str(v).split()) for k, v in json.loads(salaries or "{}").items() if str(v).strip()}
@@ -129,7 +178,7 @@ def creer_app(chemin_base: Path | str, dossier_donnees: Path | None = None, lect
             contenu = await f.read()
             try:
                 resultats.append(traitements.deposer(f.filename, contenu, entreprise, mois, noms,
-                                                     auteur(x_utilisateur)))
+                                                     auteur(x_utilisateur), controleur_id))
             except service.Refus as e:
                 resultats.append({"fichier": f.filename, "statut": "refuse", "message": str(e)})
         return resultats

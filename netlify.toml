@@ -1,0 +1,9 @@
+# Netlify sert uniquement la démo statique (fiches fictives, règles simulées dans le navigateur).
+# L'application complète (import, lecture par l'IA) tourne sur un serveur : voir deploiement/LISEZMOI.md.
+[build]
+  base = "frontend"
+  command = "npm ci && npm run build:demo"
+  publish = "dist-demo"
+
+[build.environment]
+  NODE_VERSION = "22"
