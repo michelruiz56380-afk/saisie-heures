@@ -6,6 +6,7 @@ export interface FicheResume {
   couleur: Couleur; statut: "a_traiter" | "en_cours" | "validee" | "exportee"; statut_libelle: string;
   statut_traitement: string; motif: string | null; document: string; page: number; page_id: number;
   nb_champs: number; nb_a_verifier: number; nb_restants: number; nb_refuses: number;
+  controleur_id: number | null; controleur: string | null;
 }
 
 export interface LigneTotal {
@@ -54,6 +55,7 @@ export interface ReponseDecision {
 export interface Traitement {
   id?: number; fichier: string; statut: "en_attente" | "en_cours" | "termine" | "erreur" | "refuse";
   etape?: string | null; progression?: number; message?: string | null; fiches?: number[];
-  entreprise?: string | null; mois?: string; cree_le?: string;
+  entreprise?: string | null; mois?: string; cree_le?: string; controleur?: string | null;
 }
 export interface ConfigServeur { lecteur: "api" | "fichiers"; cle_api: boolean; modele: string }
+export interface Controleur { id: number; nom: string; actif: boolean; nb_fiches_ouvertes: number }

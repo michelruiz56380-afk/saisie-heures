@@ -1,7 +1,7 @@
 // Mode démonstration (build VITE_DEMO=1) : l'API est simulée dans le navigateur, sans serveur.
 // Port fidèle des règles Python (normalisation de la saisie, recalcul C2/C3, décisions, annulation,
 // clôture). L'état des décisions est gardé dans le navigateur du testeur (localStorage).
-import type { Champ, DecisionType, FicheDetail, FicheResume, LigneTotal, ReponseDecision, SemaineTotal, Totaux } from "./types";
+import type { Champ, Controleur, DecisionType, FicheDetail, FicheResume, LigneTotal, ReponseDecision, SemaineTotal, Totaux } from "./types";
 
 interface ChampDemo extends Champ { ordre: number; rect_ligne: [number, number, number, number] | null }
 interface FicheDemo { fiche: FicheDetail; image: string; largeur: number; hauteur: number; champs: ChampDemo[] }
@@ -13,6 +13,8 @@ interface Etat {
   fiches: Record<number, { statut: FicheResume["statut"]; valide_par: string | null; valide_le: string | null }>;
   historique: Historique[];
   journal: { utilisateur: string; action: string; objet: string; avant: unknown; apres: unknown; horodatage: string }[];
+  controleurs?: { id: number; nom: string; actif: boolean }[];
+  affectations?: Record<number, number | null>;
 }
 
 const CLE = "demo-etat-v1";
@@ -177,7 +179,9 @@ function chercherChamp(id: number): [FicheDemo, ChampDemo] {
 function resume(f: FicheDemo): FicheDetail {
   const cs = f.champs.map(champCourant), e = etat.fiches[f.fiche.id];
   const statut = e?.statut ?? "a_traiter";
-  return { ...f.fiche, statut, statut_libelle: STATUTS[statut], valide_par: e?.valide_par ?? null, valide_le: e?.valide_le ?? null,
+  const kid = etat.affectations?.[f.fiche.id] ?? null;
+  const k = kid == null ? null : (etat.controleurs ?? []).find((x) => x.id === kid) ?? null;
+  return { ...f.fiche, controleur_id: k ? k.id : null, controleur: k ? k.nom : null, statut, statut_libelle: STATUTS[statut], valide_par: e?.valide_par ?? null, valide_le: e?.valide_le ?? null,
     nb_champs: cs.length, nb_a_verifier: cs.filter((c) => c.statut_auto !== "vert").length,
     nb_restants: cs.filter((c) => c.statut_auto !== "vert" && !c.decision).length,
     nb_refuses: cs.filter((c) => c.decision === "refuser").length, totaux: recalculer(cs) };
@@ -203,7 +207,43 @@ function reponse(champId: number): ReponseDecision {
 }
 const auteur = (nom: string) => nom.trim().slice(0, 80) || "operateur";
 
+const listeControleurs = (): Controleur[] => (etat.controleurs ?? []).filter((k) => k.actif)
+  .map((k) => ({ ...k, nb_fiches_ouvertes: donnees!.fiches.filter((f) => etat.affectations?.[f.fiche.id] === k.id
+    && ["a_traiter", "en_cours"].includes(etat.fiches[f.fiche.id]?.statut ?? "a_traiter")).length }))
+  .sort((a, b) => a.nom.localeCompare(b.nom, "fr", { sensitivity: "base" }));
+
 export const demo = {
+  async controleurs() { await charger(); return listeControleurs(); },
+  async creerControleur(nom: string, qui: string) {
+    await charger();
+    const n = nom.split(/\s+/).filter(Boolean).join(" ").slice(0, 80);
+    if (!n) throw new Refus("nom du contrôleur vide");
+    etat.controleurs ??= [];
+    let k = etat.controleurs.find((x) => x.nom.toLowerCase() === n.toLowerCase());
+    if (k) k.actif = true;
+    else { k = { id: Math.max(0, ...etat.controleurs.map((x) => x.id)) + 1, nom: n, actif: true }; etat.controleurs.push(k);
+      journaliser(auteur(qui), "controleur_creation", `controleur:${k.id}`, null, n); }
+    sauver();
+    return listeControleurs().find((x) => x.id === k!.id)!;
+  },
+  async desactiverControleur(id: number, qui: string) {
+    await charger();
+    const k = (etat.controleurs ?? []).find((x) => x.id === id);
+    if (!k) throw new Refus("contrôleur introuvable");
+    k.actif = false; journaliser(auteur(qui), "controleur_desactivation", `controleur:${id}`, k.nom, null); sauver();
+    return { ...k, nb_fiches_ouvertes: 0 };
+  },
+  async affecter(ficheId: number, controleurId: number | null, qui: string) {
+    await charger();
+    const f = ficheDe(ficheId), avant = resume(f);
+    if (avant.statut === "exportee") throw new Refus("fiche exportée : le contrôleur ne peut plus être changé");
+    const k = controleurId == null ? null : (etat.controleurs ?? []).find((x) => x.id === controleurId && x.actif);
+    if (controleurId != null && !k) throw new Refus("contrôleur introuvable ou désactivé");
+    etat.affectations ??= {};
+    etat.affectations[ficheId] = controleurId;
+    journaliser(auteur(qui), "affectation", `fiche:${ficheId}`, avant.controleur, k ? k.nom : null); sauver();
+    return resume(f);
+  },
   async fiches(): Promise<FicheResume[]> {
     const d = await charger();
     return d.fiches.map(resume).sort((a, b) =>

@@ -37,7 +37,7 @@ class FileTraitements:
 
     # ------------------------------------------------------------ dépôt
     def deposer(self, nom: str, contenu: bytes, entreprise: str | None, mois: str, salaries: dict[int, str],
-                auteur: str) -> dict:
+                auteur: str, controleur_id: int | None = None) -> dict:
         from fiches.regles.calendrier import lire_mois
         nom = Path(nom or "document").name
         ext = Path(nom).suffix.lower()
@@ -55,6 +55,8 @@ class FileTraitements:
             raise Refus(str(e), 422) from None
         sha = hashlib.sha256(contenu).hexdigest()
         with self.verrou:
+            from fiches.api.service import _controleur_actif
+            _controleur_actif(self.cx, controleur_id)
             if self.cx.execute("SELECT 1 FROM document WHERE empreinte_sha256 = ?", (sha,)).fetchone():
                 raise Refus(f"{nom} : ce fichier a déjà été importé (même empreinte SHA-256)")
             if self.cx.execute("SELECT 1 FROM traitement WHERE empreinte_sha256 = ? AND statut IN"
@@ -67,20 +69,22 @@ class FileTraitements:
         with self.verrou:
             tid = self.cx.execute(
                 "INSERT INTO traitement (nom_fichier, empreinte_sha256, chemin, entreprise, mois, salaries, statut,"
-                " etape, cree_par, cree_le) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                " etape, cree_par, cree_le, controleur_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (nom, sha, str(chemin), (entreprise or "").strip() or None, mois,
                  json.dumps({str(k): v for k, v in salaries.items()}, ensure_ascii=False), "en_attente",
-                 "en file d'attente", auteur, maintenant())).lastrowid
+                 "en file d'attente", auteur, maintenant(), controleur_id)).lastrowid
         self.file.put(tid)
         return self.statut(tid)
 
     # ------------------------------------------------------------ suivi
     def statut(self, tid: int) -> dict:
         with self.verrou:
-            r = self.cx.execute("SELECT * FROM traitement WHERE id = ?", (tid,)).fetchone()
+            r = self.cx.execute("SELECT t.*, k.nom AS controleur FROM traitement t"
+                                " LEFT JOIN controleur k ON k.id = t.controleur_id WHERE t.id = ?", (tid,)).fetchone()
         if r is None:
             raise Refus("traitement introuvable", 404)
-        return {"id": r["id"], "fichier": r["nom_fichier"], "statut": r["statut"], "etape": r["etape"],
+        return {"id": r["id"], "fichier": r["nom_fichier"], "controleur_id": r["controleur_id"],
+                "controleur": r["controleur"], "statut": r["statut"], "etape": r["etape"],
                 "progression": round(r["progression"], 3), "message": r["message"], "document_id": r["document_id"],
                 "fiches": json.loads(r["fiches"]) if r["fiches"] else [], "entreprise": r["entreprise"],
                 "mois": r["mois"], "cree_le": r["cree_le"], "termine_le": r["termine_le"]}
@@ -138,6 +142,12 @@ class FileTraitements:
             fiches = [f["id"] for f in self.cx.execute(
                 "SELECT f.id FROM fiche f JOIN page p ON p.id = f.page_id WHERE p.document_id = ? ORDER BY p.numero",
                 (doc_id,))] if doc_id else []
+            if fiches and r["controleur_id"]:
+                from fiches.api.service import Refus as _Refus, affecter_fiches
+                try:
+                    affecter_fiches(self.cx, fiches, r["controleur_id"], r["cree_par"] or "import")
+                except _Refus as e:   # contrôleur désactivé entre-temps : fiches laissées sans affectation
+                    rapport.append(f"affectation non faite : {e}")
         rouges = sum(1 for p in pages if p["statut"] != "grille_reconnue")
         msg = f"{len(pages)} page(s) traitée(s), {len(fiches)} fiche(s) créée(s)"
         if rouges:

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import Import from "./Import";
 import ListeFiches from "./ListeFiches";
 import Validation from "./Validation";
-import { DEMO, utilisateur } from "./api";
+import { DEMO, serveurSeul, utilisateur } from "./api";
 import { reinitialiser } from "./demo";
 
 function routeCourante() {
@@ -14,6 +14,13 @@ function routeCourante() {
 export default function App() {
   const [route, setRoute] = useState(routeCourante());
   const [nom, setNom] = useState(utilisateur.lire());
+  const [connecte, setConnecte] = useState(false);
+  useEffect(() => {
+    if (DEMO) return;
+    serveurSeul.moi().then((m) => {
+      if (m.authentification && m.nom) { setConnecte(true); setNom(m.nom); utilisateur.ecrire(m.nom); }
+    }).catch(() => {});
+  }, []);
   useEffect(() => {
     const f = () => setRoute(routeCourante());
     window.addEventListener("hashchange", f);
@@ -26,6 +33,7 @@ export default function App() {
         <a href="#liste" className="text-slate-300 hover:text-white">Liste</a>
         {!DEMO && <a href="#import" data-testid="nav-import" className="text-slate-300 hover:text-white">Importer</a>}
         <span className="flex-1" />
+        {connecte ? <span data-testid="compte" className="text-slate-200">Connecté : <b>{nom}</b></span> : (
         <label className="flex items-center gap-2">
           <span className="text-slate-300">Opérateur</span>
           <input
@@ -35,7 +43,7 @@ export default function App() {
             value={nom}
             onChange={(e) => { setNom(e.target.value); utilisateur.ecrire(e.target.value); }}
           />
-        </label>
+        </label>)}
       </header>
       {DEMO && (
         <div className="bg-amber-100 text-amber-950 text-sm px-4 py-1.5 flex flex-wrap gap-x-4 items-center border-b border-amber-300">

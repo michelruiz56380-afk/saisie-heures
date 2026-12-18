@@ -128,3 +128,12 @@ du testeur (bouton « Réinitialiser la démo »). Le même parcours Playwright 
 - `PUT /api/fiches/{id}/salarie` : saisie ou correction du nom (journal « salarie »).
 - Parcours navigateur complet : `cd frontend && PDF=/chemin/fiche.pdf node e2e/parcours_reel.cjs`
   (serveur lancé sur le port 8767 avec `--lecteur fichiers` ou `api`).
+
+## Contrôleurs et version en ligne
+
+- Contrôleurs : liste gérée depuis l'écran « Liste » (bouton « Contrôleurs »), choix du contrôleur à l'import
+  (toutes les fiches du document lui sont affectées), réaffectation fiche par fiche, filtre par contrôleur.
+  Chaque affectation est tracée au journal (« affectation »). API : `/api/controleurs`, `PUT /api/fiches/{id}/controleur`.
+- Version en ligne (testeurs) : `deploiement/LISEZMOI.md` (Docker + Caddy HTTPS). Avec `--authentification`
+  (ou `FICHES_AUTHENTIFICATION=1`), chaque requête exige un compte ; un compte = un contrôleur, et les décisions
+  sont signées du nom du compte. Comptes : `fiches compte ajouter|liste|desactiver`.

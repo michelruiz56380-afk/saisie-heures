@@ -1,0 +1,26 @@
+# Déploiement sur un serveur (VPS) : application + Caddy (HTTPS automatique Let's Encrypt).
+# Prérequis : un nom de domaine pointant vers le serveur (DOMAINE) et un fichier .env à côté de ce fichier :
+#   DOMAINE=fiches.exemple.fr
+#   ANTHROPIC_API_KEY=sk-ant-...      (déposé par le titulaire de la clé, jamais versionné)
+services:
+  app:
+    build: ..
+    restart: unless-stopped
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      FICHES_AUTHENTIFICATION: "1"
+    volumes:
+      - donnees:/app/data
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAINE: ${DOMAINE}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [app]
+volumes:
+  donnees:
+  caddy_data:
